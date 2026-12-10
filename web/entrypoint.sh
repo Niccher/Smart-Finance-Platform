@@ -83,12 +83,18 @@ php spark db:seed MLControlsSeeder || echo "Notice: MLControlsSeeder completed w
 
 echo "Seeders complete."
 
-# Export container environment variables for cron scheduler
+# Export container environment variables for cron scheduler (shell-escaped for special characters)
 echo "Exporting environment variables for cron scheduler..."
 mkdir -p /var/www/html/writable
-printenv | grep -E '^(DB_|MYSQL|DATABASE_|CI_|REDIS_|ML_|SUPERADMIN_|APP_|MAIL_|EMAIL_)' | sed 's/^\(.*\)$/export \1/g' > /var/www/html/writable/cron_env.sh
+php -r '
+foreach (getenv() as $k => $v) {
+    if (preg_match("/^(DB_|MYSQL|DATABASE_|CI_|REDIS_|ML_|SUPERADMIN_|APP_|MAIL_|EMAIL_|STORAGE_|MINIO_|MPESA_|DISABLE_SEED_ADMIN_)/", $k)) {
+        echo "export " . $k . "=" . escapeshellarg($v) . "\n";
+    }
+}
+' > /var/www/html/writable/cron_env.sh
 chmod 644 /var/www/html/writable/cron_env.sh
-printenv | grep -E '^(DB_|MYSQL|DATABASE_|CI_|REDIS_|ML_|SUPERADMIN_|APP_|MAIL_|EMAIL_)' > /etc/environment 2>/dev/null || true
+printenv | grep -E '^(DB_|MYSQL|DATABASE_|CI_|REDIS_|ML_|SUPERADMIN_|APP_|MAIL_|EMAIL_|STORAGE_|MINIO_|MPESA_|DISABLE_SEED_ADMIN_)' > /etc/environment 2>/dev/null || true
 
 # Ensure cron daemon and log file are ready
 touch /var/log/mpesa-cron.log

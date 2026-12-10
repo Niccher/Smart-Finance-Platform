@@ -7,8 +7,8 @@
 #         (run from the repository root)
 #
 # Production Standard Ports:
-#   - Web Dashboard & API : Port 80
-#   - ML AI Microservice  : Port 8001
+#   - Web Dashboard & API : Port 80 / 443 (Caddy TLS Gateway)
+#   - ML AI Microservice  : Port 8002
 #   - MySQL 8.4 Database  : Port 3306
 #
 # 13-Step Automated Pipeline:
@@ -17,11 +17,11 @@
 #   3. Git Working Tree Sanity Check & Pull
 #   4. Write / Patch .env Configuration
 #   5. Stop Old Containers & Clear Name Conflicts
-#   6. Build & Start All Containers (MySQL, Web, ML)
-#   7. Wait for MySQL Health (:3306)
-#   8. Run Database Migrations & Seeders
-#   9. Wait for ML Microservice Readiness (:8001)
-#  10. Wait for WebApp Server Readiness (:80)
+#   6. Build & Start All Containers (Caddy, MySQL, Redis, MinIO, Web, ML, Dozzle)
+#   7. Wait for MySQL, Redis, MinIO & Cron Health
+#   8. Run Database Migrations & All 6 Seeders
+#   9. Wait for ML Microservice & Huey Worker Readiness (:8002)
+#  10. Wait for WebApp (:80) & Dozzle (:8888) Readiness
 #  11. Container Permissions Enforcement (web/writable)
 #  12. Housekeeping, Docker Storage & Cache Clearing
 #  13. Clean Status Summary & Endpoints
@@ -238,13 +238,32 @@ if [ "$CURR_KEY" = "0123456789abcdef0123456789abcdef" ] || [ -z "$CURR_KEY" ]; t
     log "Synchronized MPESA_CRYPT_KEY with Android app cryptographic specifications"
 fi
 
-# Resolve Ports (Default: 80 for WebApp, 8001 for ML, 3306 for MySQL)
+# Resolve Ports & Bind Host (preserve user-customized .env values)
 WEB_PORT=$(grep "^WEB_PORT" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "80")
 [ -z "$WEB_PORT" ] && WEB_PORT="80"
 ML_PORT=$(grep "^ML_MPESA_ANALYZER_API_PORT" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "8002")
 [ -z "$ML_PORT" ] && ML_PORT="8002"
+MYSQL_PORT=$(grep "^MYSQL_HOST_PORT" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "3306")
+[ -z "$MYSQL_PORT" ] && MYSQL_PORT="3306"
 DOZZLE_PORT=$(grep "^DOZZLE_PORT" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "8888")
 [ -z "$DOZZLE_PORT" ] && DOZZLE_PORT="8888"
+MINIO_CONSOLE_PORT=$(grep "^MINIO_CONSOLE_PORT" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "9001")
+[ -z "$MINIO_CONSOLE_PORT" ] && MINIO_CONSOLE_PORT="9001"
+HOST_BIND=$(grep "^HOST_BIND_IP" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "127.0.0.1")
+[ -z "$HOST_BIND" ] && HOST_BIND="127.0.0.1"
+CURR_CI_ENV=$(grep "^CI_ENVIRONMENT" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || true)
+[ -z "$CURR_CI_ENV" ] && CURR_CI_ENV="production"
+
+# Synchronize MYSQL_ROOT_PASSWORD and DB_PASSWORD if only one was customized
+CURR_ROOT_PW=$(grep "^MYSQL_ROOT_PASSWORD=" .env 2>/dev/null | cut -d'=' -f2- || true)
+CURR_DB_PW=$(grep "^DB_PASSWORD=" .env 2>/dev/null | cut -d'=' -f2- || true)
+if [ -n "$CURR_ROOT_PW" ] && [ "$CURR_ROOT_PW" != "root_password" ] && { [ -z "$CURR_DB_PW" ] || [ "$CURR_DB_PW" = "root_password" ]; }; then
+    set_env "DB_PASSWORD" "$CURR_ROOT_PW"
+    log "Synchronized DB_PASSWORD to match custom MYSQL_ROOT_PASSWORD"
+elif [ -n "$CURR_DB_PW" ] && [ "$CURR_DB_PW" != "root_password" ] && { [ -z "$CURR_ROOT_PW" ] || [ "$CURR_ROOT_PW" = "root_password" ]; }; then
+    set_env "MYSQL_ROOT_PASSWORD" "$CURR_DB_PW"
+    log "Synchronized MYSQL_ROOT_PASSWORD to match custom DB_PASSWORD"
+fi
 
 # Format baseURL cleanly — prefer https://smartfinance.local/ for local SSL gateway
 CURR_BASE_URL=$(grep "^app.baseURL" .env 2>/dev/null | cut -d'=' -f2 | tr -d " '\"" || true)
@@ -256,11 +275,11 @@ fi
 
 set_env "WEB_PORT" "$WEB_PORT"
 set_env "ML_MPESA_ANALYZER_API_PORT" "$ML_PORT"
-set_env "MYSQL_HOST_PORT" "3306"
+set_env "MYSQL_HOST_PORT" "$MYSQL_PORT"
 set_env "REDIS_HOST" "redis"
 set_env "REDIS_PORT" "6379"
 set_env "app.baseURL" "$BASE_URL"
-set_env "CI_ENVIRONMENT" "production"
+set_env "CI_ENVIRONMENT" "$CURR_CI_ENV"
 set_env "DB_HOST" "mysql"
 set_env "DB_PORT" "3306"
 set_env "DB_NAME" "db_mpesa_analyzer"
@@ -268,8 +287,10 @@ set_env "DB_USER" "root"
 set_env "ML_BACKEND_URL" "http://ml:9050"
 
 log "app.baseURL               -> ${BASE_URL}"
-log "WEB_PORT                  -> ${WEB_PORT} (Standard HTTP)"
+log "CI_ENVIRONMENT            -> ${CURR_CI_ENV}"
+log "WEB_PORT                  -> ${WEB_PORT} (Caddy HTTP/HTTPS)"
 log "ML_PORT                   -> ${ML_PORT} (AI Microservice API)"
+log "MYSQL_HOST_PORT           -> ${MYSQL_PORT} (MySQL 8.4)"
 log "ML_BACKEND_URL            -> http://ml:9050 (Internal network)"
 log "DB_HOST                   -> mysql (Docker internal)"
 
@@ -330,8 +351,25 @@ for i in $(seq 1 15); do
 done
 $REDIS_HEALTHY || { echo ""; warn "Redis did not report healthy within timeout. Check: docker compose logs redis"; }
 
-# ── 7c. Verify Cron Daemon in Web Container ───────────────────
-section "7c. Verifying Cron Daemon in Web Container"
+# ── 7c. Wait for MinIO Object Storage Health (:9000) ──────────
+section "7c. Waiting for MinIO Object Storage Health (:9000)"
+printf "   Checking MinIO S3 status"
+MINIO_HEALTHY=false
+for i in $(seq 1 20); do
+    M_STATUS=$(docker inspect --format='{{.State.Health.Status}}' smart-finance-minio 2>/dev/null || echo "missing")
+    if [ "$M_STATUS" = "healthy" ]; then
+        echo ""
+        log "MinIO S3 object storage is healthy (payloads, backups, models, exports)"
+        MINIO_HEALTHY=true
+        break
+    fi
+    printf "."
+    sleep 2
+done
+$MINIO_HEALTHY || { echo ""; warn "MinIO did not report healthy within timeout. Check: docker compose logs minio"; }
+
+# ── 7d. Verify Cron Daemon in Web Container ───────────────────
+section "7d. Verifying Cron Daemon in Web Container"
 printf "   Checking cron service in web container"
 CRON_RUNNING=false
 for i in $(seq 1 10); do
@@ -370,21 +408,21 @@ if $MYSQL_HEALTHY; then
         && log "Database migrations executed successfully" \
         || warn "Migrations had notices or completed with warnings"
 
-    log "Applying initial database seeders..."
-    docker compose exec -T web php spark db:seed SuperAdminSeeder 2>&1 || true
-    docker compose exec -T web php spark db:seed AllowedSendersSeeder 2>&1 || true
-    docker compose exec -T web php spark db:seed MLControlsSeeder 2>&1 || true
-    log "Seeders executed successfully"
+    log "Applying all 6 idempotent database seeders..."
+    for SEEDER in SuperAdminSeeder AppSettingsSeeder CronSettingsSeeder AllowedSendersSeeder CategoryRulesSeeder MLControlsSeeder; do
+        docker compose exec -T web php spark db:seed "${SEEDER}" 2>&1 || warn "Seeder ${SEEDER} returned a notice"
+    done
+    log "All 6 seeders verified"
 else
     warn "Skipping migrations and seeding because MySQL is not yet healthy"
 fi
 
-# ── 9. Wait for ML Microservice Readiness (:8001) ─────────────
-section "9. Waiting for ML Microservice Ready (:${ML_PORT})"
+# ── 9. Wait for ML Microservice & Huey Worker Readiness ───────
+section "9. Waiting for ML Microservice & Huey Worker Ready (:${ML_PORT})"
 printf "   Checking smart-finance-ml status"
 ML_READY=false
 for i in $(seq 1 45); do
-    ML_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:${ML_PORT}/health 2>/dev/null || echo "000")
+    ML_CODE=$(curl --noproxy '*' -s -o /dev/null -w "%{http_code}" http://localhost:${ML_PORT}/health 2>/dev/null || echo "000")
     if [ "$ML_CODE" = "200" ]; then
         echo ""
         log "ML intelligence microservice is healthy (HTTP $ML_CODE)"
@@ -394,14 +432,20 @@ for i in $(seq 1 45); do
     printf "."
     sleep 3
 done
-$ML_READY || { echo ""; warn "ML microservice took longer to initialize. Check: docker compose logs ml"; }
+if $ML_READY; then
+    HUEY_STATUS=$(curl --noproxy '*' -s http://localhost:${ML_PORT}/health/worker 2>/dev/null || echo "{}")
+    log "Huey async task worker status: ${HUEY_STATUS}"
+else
+    echo ""
+    warn "ML microservice took longer to initialize. Check: docker compose logs ml"
+fi
 
 # ── 10. Wait for Web Server Readiness (:80) ───────────────────
 section "10. Waiting for WebApp Server Ready (:${WEB_PORT})"
 printf "   Waiting for WebApp"
 WEB_READY=false
 for i in $(seq 1 25); do
-    CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:${WEB_PORT}/health 2>/dev/null || echo "000")
+    CODE=$(curl --noproxy '*' -s -o /dev/null -w "%{http_code}" http://localhost:${WEB_PORT}/health 2>/dev/null || echo "000")
     if [[ "$CODE" =~ ^(200|301|302|307|403)$ ]]; then
         echo ""
         log "WebApp server is responding (HTTP $CODE)"
@@ -417,7 +461,7 @@ $WEB_READY || { echo ""; warn "Web server did not respond in time. Check: docker
 section "10b. Waiting for Dozzle Log Viewer Ready (:${DOZZLE_PORT})"
 DOZZLE_READY=false
 for i in $(seq 1 15); do
-    DOZZLE_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:${DOZZLE_PORT}/ 2>/dev/null || echo "000")
+    DOZZLE_CODE=$(curl --noproxy '*' -s -o /dev/null -w "%{http_code}" http://localhost:${DOZZLE_PORT}/logs/ 2>/dev/null || echo "000")
     if [[ "$DOZZLE_CODE" =~ ^(200|301|302)$ ]]; then
         log "Dozzle log viewer is operational (HTTP $DOZZLE_CODE)"
         DOZZLE_READY=true
@@ -458,32 +502,36 @@ section "13. Deployment Summary & Health Verification"
 docker compose ps
 
 echo ""
-FINAL_WEB=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:${WEB_PORT}/health 2>/dev/null || echo "000")
+FINAL_WEB=$(curl --noproxy '*' -s -o /dev/null -w "%{http_code}" http://localhost:${WEB_PORT}/health 2>/dev/null || echo "000")
+DISPLAY_HOST="localhost"
+if [ "$HOST_BIND" = "0.0.0.0" ]; then
+    DISPLAY_HOST="${DETECTED_IP}"
+fi
 
 if [ "$FINAL_WEB" = "200" ] || [ "$FINAL_WEB" = "307" ] || [ "$FINAL_WEB" = "302" ]; then
     log "PLATFORM IS LIVE — ALL SYSTEMS OPERATIONAL (WebApp HTTP ${FINAL_WEB})"
     echo ""
-    echo -e "  ${BOLD}HTTPS Secure Gateway :${RESET}  https://smartfinance.local"
-    echo -e "  ${BOLD}WebApp Dashboard     :${RESET}  ${BASE_URL}"
+    echo -e "  ${BOLD}HTTPS Secure Gateway :${RESET}  ${BASE_URL}"
+    echo -e "  ${BOLD}Registration / Setup :${RESET}  ${BASE_URL}register"
     echo -e "  ${BOLD}AI Financial Chat    :${RESET}  ${BASE_URL}dashboard/chat"
     echo -e "  ${BOLD}Admin Telemetry      :${RESET}  ${BASE_URL}admin/telemetry"
     echo -e "  ${BOLD}Admin Crons Schedule :${RESET}  ${BASE_URL}admin/crons"
     echo -e "  ${BOLD}Admin ML Config      :${RESET}  ${BASE_URL}admin/ml"
     echo -e "  ${BOLD}Mobile AI Gateway    :${RESET}  ${BASE_URL}api/v1/chat"
-    echo -e "  ${BOLD}ML API Swagger       :${RESET}  http://${DETECTED_IP}:${ML_PORT}/docs"
-    echo -e "  ${BOLD}ML Health Probe      :${RESET}  http://${DETECTED_IP}:${ML_PORT}/health"
-    echo -e "  ${BOLD}Huey Worker Status   :${RESET}  http://${DETECTED_IP}:${ML_PORT}/health/worker"
-    echo -e "  ${BOLD}Dozzle Live Logs     :${RESET}  http://${DETECTED_IP}:${DOZZLE_PORT}"
-    echo -e "  ${BOLD}MinIO Object Console :${RESET}  http://${DETECTED_IP}:9001"
+    echo -e "  ${BOLD}ML API Swagger       :${RESET}  ${BASE_URL}ml/docs (direct: http://${DISPLAY_HOST}:${ML_PORT}/docs)"
+    echo -e "  ${BOLD}ML Health Probe      :${RESET}  ${BASE_URL}ml/health (direct: http://${DISPLAY_HOST}:${ML_PORT}/health)"
+    echo -e "  ${BOLD}Huey Worker Status   :${RESET}  ${BASE_URL}ml/health/worker (direct: http://${DISPLAY_HOST}:${ML_PORT}/health/worker)"
+    echo -e "  ${BOLD}Dozzle Live Logs     :${RESET}  ${BASE_URL}logs/ (direct: http://${DISPLAY_HOST}:${DOZZLE_PORT}/logs/)"
+    echo -e "  ${BOLD}MinIO Object Console :${RESET}  http://${DETECTED_IP}:${MINIO_CONSOLE_PORT}"
     echo -e "  ${BOLD}WebApp Health        :${RESET}  ${BASE_URL}health"
-    echo -e "  ${BOLD}Redis Cache Server   :${RESET}  redis://${DETECTED_IP}:6379"
+    echo -e "  ${BOLD}Redis Cache Server   :${RESET}  redis://${DISPLAY_HOST}:6379"
     echo ""
     finish_deployment
 
 elif [ "$FINAL_WEB" = "500" ]; then
     warn "HTTP 500 detected on WebApp — dumping live error output..."
     echo -e "${RED}"
-    curl -s http://localhost:${WEB_PORT}/health \
+    curl --noproxy '*' -s http://localhost:${WEB_PORT}/health \
         | python3 -c "
 import sys, json
 try:

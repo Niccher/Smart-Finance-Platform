@@ -8,7 +8,7 @@
 # Production Standard Ports:
 #   - caddy: Port 80 (HTTP) & Port 443 (HTTPS)
 #   - web:   Port 8082 (Raw WebApp access; primary via Caddy)
-#   - ml:    Port 8001 (FastAPI Microservice & OpenAPI Docs)
+#   - ml:    Port 8002 (FastAPI Microservice & OpenAPI Docs)
 #   - llama: Port 8080 (llama.cpp server)
 #   - mysql: Port 3306 (MySQL 8.4 Relational Database)
 #   - redis: Port 6379 (Redis 7 In-Memory Cache & Huey Tasks)
@@ -23,11 +23,11 @@ services:
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:${MYSQL_HOST_PORT:-3306}:3306"
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_password}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-${DB_PASSWORD:-root_password}}
       MYSQL_DATABASE: ${DB_NAME:-db_mpesa_analyzer}
     command: --sql-mode="STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION"
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-root_password}"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-${DB_PASSWORD:-root_password}}"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -57,7 +57,7 @@ services:
       - database.default.hostname=mysql
       - database.default.database=${DB_NAME:-db_mpesa_analyzer}
       - database.default.username=root
-      - database.default.password=${MYSQL_ROOT_PASSWORD:-root_password}
+      - database.default.password=${MYSQL_ROOT_PASSWORD:-${DB_PASSWORD:-root_password}}
       - database.default.port=3306
       - database.default.DBDriver=MySQLi
       - ML_BACKEND_URL=http://ml:9050
@@ -111,7 +111,7 @@ services:
       - DB_PORT=3306
       - DB_NAME=${DB_NAME:-db_mpesa_analyzer}
       - DB_USER=root
-      - DB_PASSWORD=${MYSQL_ROOT_PASSWORD:-root_password}
+      - DB_PASSWORD=${MYSQL_ROOT_PASSWORD:-${DB_PASSWORD:-root_password}}
       - LLAMA_PORT=8080
       - LLM_BASE_URL=http://localhost:8080/v1
       - LLM_MODEL=${LLM_MODEL:-qwen2.5-1.5b-instruct}
@@ -195,6 +195,13 @@ services:
     image: bitnamilegacy/minio-client:latest
     container_name: smart-finance-minio-init
     user: root
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-admin_mpesa}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change_this_minio_password_123!}
+      MINIO_BUCKET_PAYLOADS: ${MINIO_BUCKET_PAYLOADS:-mpesa-payloads}
+      MINIO_BUCKET_BACKUPS: ${MINIO_BUCKET_BACKUPS:-mpesa-backups}
+      MINIO_BUCKET_MODELS: ${MINIO_BUCKET_MODELS:-mpesa-models}
+      MINIO_BUCKET_EXPORTS: ${MINIO_BUCKET_EXPORTS:-mpesa-exports}
     depends_on:
       minio:
         condition: service_healthy
@@ -203,12 +210,12 @@ services:
     entrypoint: >
       /bin/sh -c "
       mc alias set local http://minio:9000 $${MINIO_ROOT_USER:-admin_mpesa} $${MINIO_ROOT_PASSWORD:-change_this_minio_password_123!};
-      mc mb --ignore-existing local/mpesa-payloads;
-      mc mb --ignore-existing local/mpesa-backups;
-      mc mb --ignore-existing local/mpesa-models;
-      mc mb --ignore-existing local/mpesa-exports;
-      mc ilm rule add --expire-days 90 local/mpesa-payloads 2>/dev/null || true;
-      mc ilm rule add --expire-days 7 local/mpesa-exports 2>/dev/null || true;
+      mc mb --ignore-existing local/$${MINIO_BUCKET_PAYLOADS:-mpesa-payloads};
+      mc mb --ignore-existing local/$${MINIO_BUCKET_BACKUPS:-mpesa-backups};
+      mc mb --ignore-existing local/$${MINIO_BUCKET_MODELS:-mpesa-models};
+      mc mb --ignore-existing local/$${MINIO_BUCKET_EXPORTS:-mpesa-exports};
+      mc ilm rule add --expire-days 90 local/$${MINIO_BUCKET_PAYLOADS:-mpesa-payloads} 2>/dev/null || true;
+      mc ilm rule add --expire-days 7 local/$${MINIO_BUCKET_EXPORTS:-mpesa-exports} 2>/dev/null || true;
       exit 0;
       "
 
