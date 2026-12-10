@@ -136,6 +136,35 @@ def upload_model_to_minio(local_path: str, filename: Optional[str] = None) -> bo
         return False
 
 
+def ensure_model_backed_up_to_minio(local_path: str, filename: Optional[str] = None) -> bool:
+    """Verify the local GGUF model is archived in MinIO; backfill if missing or size differs."""
+    if not is_minio_enabled():
+        return False
+
+    if not os.path.isfile(local_path):
+        return False
+
+    client = get_s3_client()
+    if client is None:
+        return False
+
+    bucket = get_models_bucket()
+    key = os.path.basename(filename or local_path)
+    local_size = os.path.getsize(local_path)
+
+    try:
+        head = client.head_object(Bucket=bucket, Key=key)
+        remote_size = int(head.get("ContentLength", -1))
+        if remote_size == local_size:
+            logger.debug(f"Model '{key}' already archived in MinIO bucket '{bucket}' ({round(local_size / (1024 * 1024), 1)} MB).")
+            return True
+        logger.info(f"Model '{key}' size mismatch in MinIO (remote={remote_size}, local={local_size}); re-uploading...")
+    except Exception:
+        logger.info(f"Model '{key}' not yet present in MinIO bucket '{bucket}'; starting background backfill...")
+
+    return upload_model_to_minio(local_path, key)
+
+
 def delete_model_from_minio(filename: str) -> bool:
     """Delete a model file from the MinIO models bucket."""
     if not is_minio_enabled():

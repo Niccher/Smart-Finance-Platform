@@ -53,8 +53,10 @@ Events::on('pre_system', static function () {
  * --------------------------------------------------------------------
  */
 
-// Send a welcome email when a new user registers through Shield.
+// Promote the first human registrant to SuperAdmin and send a welcome email when a new user registers through Shield.
 Events::on('register', static function ($user) {
+    \App\Libraries\UserOnboarding::handleFirstUserPromotion($user);
+
     if (! \App\Libraries\Notifier::isTriggerEnabled('signup')) {
         return;
     }

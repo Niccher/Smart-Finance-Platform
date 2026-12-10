@@ -42,7 +42,7 @@ class Backup extends BaseController
             }
 
             $filename = $this->getBackupFilename($isGz);
-            $filepath = WRITEPATH . 'backups/' . $filename;
+            $storage = service('storage');
 
             Audit::log('db_backup_download', 'system', 'Downloaded database backup', [
                 'structure_only'  => $structureOnly,
@@ -51,25 +51,18 @@ class Backup extends BaseController
                 'size_bytes'      => strlen($dump),
             ]);
 
-            // Save to backups directory for history and upload to MinIO/S3
-            $backupDir = dirname($filepath);
-            if (!is_dir($backupDir)) {
-                mkdir($backupDir, 0775, true);
-            }
-            file_put_contents($filepath, $dump);
-
-            try {
-                service('storage')->putBackup($filename, $dump);
-            } catch (\Throwable $stEx) {
-                log_message('warning', 'Could not upload backup to MinIO: ' . $stEx->getMessage());
-            }
+            // Persist backup via strict MinIO-first StorageService (no leftover files in writable/backups when MinIO is active)
+            $storage->putBackup($filename, $dump);
+            $recordedPath = $storage->isMinio()
+                ? 's3://' . config('Storage')->bucketBackups . '/' . $filename
+                : 'writable/backups/' . $filename;
 
             // Log to tbl_Backups
             try {
                 $model = new \App\Models\BackupModel();
                 $model->logBackup([
                     'filename'       => $filename,
-                    'filepath'       => 'writable/backups/' . $filename,
+                    'filepath'       => $recordedPath,
                     'file_size'      => strlen($dump),
                     'structure_only' => $structureOnly ? 1 : 0,
                     'compressed'     => $isGz ? 1 : 0,
@@ -106,32 +99,22 @@ class Backup extends BaseController
 
         try {
             $dump = $this->generateDump(false, ['ci_sessions', 'tbl_Audit_Log', 'tbl_Cron_Log', 'tbl_Email_Log']);
-            $filename = WRITEPATH . 'backups/backup_' . date('Y-m-d_H-i-s') . '.sql';
+            $filename = 'backup_' . date('Y-m-d_H-i-s') . '.sql';
 
-            if (!is_dir(dirname($filename))) {
-                mkdir(dirname($filename), 0755, true);
-            }
-
-            file_put_contents($filename, $dump);
-
-            try {
-                service('storage')->putBackup(basename($filename), $dump);
-            } catch (\Throwable $stEx) {
-                log_message('warning', 'Could not upload scheduled backup to MinIO: ' . $stEx->getMessage());
-            }
+            service('storage')->putBackup($filename, $dump);
 
             // Keep only last 7 backups
             $this->cleanOldBackups(7);
 
             Audit::log('db_backup_scheduled', 'system', 'Scheduled database backup created', [
-                'file' => basename($filename),
+                'file' => $filename,
                 'size_bytes' => strlen($dump),
             ]);
 
             return $this->respond([
                 'status' => 'success',
-                'message' => 'Backup saved to ' . basename($filename),
-                'file' => basename($filename),
+                'message' => 'Backup saved to ' . $filename,
+                'file' => $filename,
             ]);
         } catch (\Throwable $e) {
             log_message('error', 'Scheduled backup failed: ' . $e->getMessage());
@@ -178,18 +161,12 @@ class Backup extends BaseController
         }
 
         $file = basename($file);
-        $path = WRITEPATH . 'backups' . DIRECTORY_SEPARATOR . $file;
         $storage = service('storage');
-        $content = null;
 
-        if (is_file($path)) {
-            $content = file_get_contents($path);
-        } else {
-            try {
-                $content = $storage->getBackup($file);
-            } catch (\Throwable $e) {
-                return $this->respond(['status' => 'error', 'message' => 'File not found'], 404);
-            }
+        try {
+            $content = $storage->getBackup($file);
+        } catch (\Throwable $e) {
+            return $this->respond(['status' => 'error', 'message' => 'File not found'], 404);
         }
 
         if ($content === null || $content === false) {
@@ -361,22 +338,16 @@ class Backup extends BaseController
 
     private function cleanOldBackups(int $keep = 20): void
     {
-        $dir = WRITEPATH . 'backups';
-        if (!is_dir($dir)) return;
-
-        $allFiles = scandir($dir) ?: [];
-        $files = [];
-        foreach ($allFiles as $f) {
-            $path = $dir . DIRECTORY_SEPARATOR . $f;
-            if (is_file($path) && preg_match('/\.(sql|sql\.gz|gz)$/i', $f)) {
-                $files[] = $path;
+        try {
+            $storage = service('storage');
+            $backups = $storage->listBackups();
+            foreach (array_slice($backups, $keep) as $entry) {
+                if (!empty($entry['name'])) {
+                    $storage->deleteBackup($entry['name']);
+                }
             }
-        }
-
-        usort($files, fn($a, $b) => filemtime($b) - filemtime($a));
-
-        foreach (array_slice($files, $keep) as $file) {
-            @unlink($file);
+        } catch (\Throwable $e) {
+            log_message('warning', 'Backup cleanup notice: ' . $e->getMessage());
         }
     }
 

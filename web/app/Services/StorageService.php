@@ -43,70 +43,73 @@ class StorageService
 
     /**
      * Store an encrypted SMS payload file.
+     * Strict MinIO-first: writes directly to MinIO S3 when enabled; only falls back to local
+     * writable/uploads/payloads/ if MinIO is disabled or temporarily unreachable.
      */
     public function putPayload(string $filename, string $content): bool
     {
         $filename = basename($filename);
-
-        // Always save to local writable directory for immediate processing and backup safety
         $localPath = WRITEPATH . 'uploads/payloads/' . $filename;
-        $this->ensureDirectory(dirname($localPath));
-        file_put_contents($localPath, $content);
 
-        // If MinIO is enabled, replicate to MinIO
         if ($this->isMinio()) {
             try {
                 $response = $this->s3Request('PUT', $this->config->bucketPayloads, $filename, $content, [
                     'Content-Type' => 'application/octet-stream',
                 ]);
-                return $response !== null && ($response['statusCode'] >= 200 && $response['statusCode'] < 300);
+                if ($response !== null && $response['statusCode'] >= 200 && $response['statusCode'] < 300) {
+                    // Ensure no duplicate file remains inside CodeIgniter writable/uploads/
+                    if (is_file($localPath)) {
+                        @unlink($localPath);
+                    }
+                    return true;
+                }
+                log_message('warning', 'StorageService::putPayload MinIO returned HTTP ' . ($response['statusCode'] ?? 'none') . '. Engaging local fallback.');
             } catch (\Throwable $e) {
-                log_message('error', 'StorageService::putPayload MinIO upload failed: ' . $e->getMessage());
-                // Local copy already exists, so continue gracefully
-                return true;
+                log_message('error', 'StorageService::putPayload MinIO upload failed: ' . $e->getMessage() . '. Engaging local fallback.');
             }
         }
 
-        return true;
+        // Local fallback (only when STORAGE_DRIVER=local or MinIO is unreachable)
+        $this->ensureDirectory(dirname($localPath));
+        return file_put_contents($localPath, $content) !== false;
     }
 
     /**
-     * Retrieve payload content, checking MinIO first, then local filesystem fallback.
+     * Retrieve payload content, streaming directly from MinIO first without duplicating onto local disk.
+     * Falls back to local disk for legacy/fallback files and lazily migrates them to MinIO.
      */
     public function getPayload(string $filename): string
     {
         $filename = basename($filename);
         $localPath = WRITEPATH . 'uploads/payloads/' . $filename;
 
-        // Try MinIO first if enabled
+        // Stream directly from MinIO first if enabled (no local disk duplication)
         if ($this->isMinio()) {
             try {
                 $response = $this->s3Request('GET', $this->config->bucketPayloads, $filename);
                 if ($response !== null && $response['statusCode'] === 200) {
-                    // Update/cache local copy if missing
-                    if (!file_exists($localPath)) {
-                        $this->ensureDirectory(dirname($localPath));
-                        file_put_contents($localPath, $response['body']);
-                    }
                     return $response['body'];
                 }
             } catch (\Throwable $e) {
-                log_message('warning', 'StorageService::getPayload MinIO fetch failed for ' . $filename . ': ' . $e->getMessage() . '. Falling back to local disk.');
+                log_message('warning', 'StorageService::getPayload MinIO fetch failed for ' . $filename . ': ' . $e->getMessage() . '. Checking local fallback.');
             }
         }
 
-        // Fallback to local disk
+        // Fallback to local disk (legacy files or emergency fallback)
         if (file_exists($localPath)) {
             $content = file_get_contents($localPath);
             if ($content !== false) {
-                // If MinIO is enabled but didn't have it, backfill in background/lazily
+                // If MinIO is enabled, lazily migrate to MinIO and remove local copy on success
                 if ($this->isMinio()) {
                     try {
-                        $this->s3Request('PUT', $this->config->bucketPayloads, $filename, $content, [
+                        $putResp = $this->s3Request('PUT', $this->config->bucketPayloads, $filename, $content, [
                             'Content-Type' => 'application/octet-stream',
                         ]);
+                        if ($putResp !== null && $putResp['statusCode'] >= 200 && $putResp['statusCode'] < 300) {
+                            @unlink($localPath);
+                        }
                     } catch (\Throwable $e) {
-                        // ignore backfill error
+                        // keep local copy until MinIO recovers
                     }
                 }
                 return $content;
@@ -117,27 +120,25 @@ class StorageService
     }
 
     /**
-     * Check if a payload file exists in MinIO or local storage.
+     * Check if a payload file exists in MinIO (checked first) or local fallback storage.
      */
     public function hasPayload(string $filename): bool
     {
         $filename = basename($filename);
         $localPath = WRITEPATH . 'uploads/payloads/' . $filename;
 
-        if (file_exists($localPath)) {
-            return true;
-        }
-
         if ($this->isMinio()) {
             try {
                 $response = $this->s3Request('HEAD', $this->config->bucketPayloads, $filename);
-                return $response !== null && $response['statusCode'] === 200;
+                if ($response !== null && $response['statusCode'] === 200) {
+                    return true;
+                }
             } catch (\Throwable $e) {
-                return false;
+                // fall through to local check
             }
         }
 
-        return false;
+        return file_exists($localPath);
     }
 
     /**
@@ -169,15 +170,13 @@ class StorageService
 
     /**
      * Store a database backup snapshot.
+     * Strict MinIO-first: uploads directly to MinIO S3 when enabled; only writes to
+     * writable/backups/ if MinIO is disabled or temporarily unreachable.
      */
     public function putBackup(string $filename, string $content): bool
     {
         $filename = basename($filename);
-
-        // Store locally
         $localPath = WRITEPATH . 'backups/' . $filename;
-        $this->ensureDirectory(dirname($localPath));
-        file_put_contents($localPath, $content);
 
         if ($this->isMinio()) {
             try {
@@ -185,14 +184,21 @@ class StorageService
                 $response = $this->s3Request('PUT', $this->config->bucketBackups, $filename, $content, [
                     'Content-Type' => $contentType,
                 ]);
-                return $response !== null && ($response['statusCode'] >= 200 && $response['statusCode'] < 300);
+                if ($response !== null && $response['statusCode'] >= 200 && $response['statusCode'] < 300) {
+                    if (is_file($localPath)) {
+                        @unlink($localPath);
+                    }
+                    return true;
+                }
+                log_message('warning', 'StorageService::putBackup MinIO returned HTTP ' . ($response['statusCode'] ?? 'none') . '. Engaging local fallback.');
             } catch (\Throwable $e) {
-                log_message('error', 'StorageService::putBackup MinIO upload failed: ' . $e->getMessage());
-                return true;
+                log_message('error', 'StorageService::putBackup MinIO upload failed: ' . $e->getMessage() . '. Engaging local fallback.');
             }
         }
 
-        return true;
+        // Local fallback (only when STORAGE_DRIVER=local or MinIO is unreachable)
+        $this->ensureDirectory(dirname($localPath));
+        return file_put_contents($localPath, $content) !== false;
     }
 
     /**

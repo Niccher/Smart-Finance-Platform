@@ -3,11 +3,22 @@
 <?= $this->section('title') ?>Register <?= $this->endSection() ?>
 
 <?= $this->section('main') ?>
+    <?php $isFirstAdminSetup = \App\Libraries\UserOnboarding::isFirstHumanUser(); ?>
     <div class="auth-header">
-        <div class="brand-icon"><i class="fa-solid fa-wallet"></i></div>
-        <h1>Create Account</h1>
-        <p>Join the financial analysis community</p>
+        <div class="brand-icon"><i class="fa-solid <?= $isFirstAdminSetup ? 'fa-crown' : 'fa-wallet' ?>"></i></div>
+        <h1><?= $isFirstAdminSetup ? 'Create Administrator Account' : 'Create Account' ?></h1>
+        <p><?= $isFirstAdminSetup ? 'Complete initial platform setup as the primary SuperAdmin' : 'Join the financial analysis community' ?></p>
     </div>
+
+    <?php if ($isFirstAdminSetup) : ?>
+        <div class="alert alert-success d-flex align-items-start gap-2" role="alert">
+            <i class="fa-solid fa-shield-halved mt-1"></i>
+            <div>
+                <strong>First-Time Administrator Setup</strong><br>
+                You are the first user registering on this platform. Your account will automatically receive <strong>SuperAdmin</strong> privileges. All subsequent registrations will be created as standard users.
+            </div>
+        </div>
+    <?php endif ?>
 
     <?php if (session('error')) : ?>
         <div class="alert alert-error"><?= session('error') ?></div>

@@ -377,7 +377,7 @@ async def lifespan(app: FastAPI):
 
     logger.info(f"Starting SMS Finance LLM service — polling every {settings.poll_interval}s")
 
-    # Cache active model from MinIO if missing locally
+    # Sync active model with MinIO: pull if missing locally, or backfill to MinIO in background
     active_model_path = getattr(settings, "model_path", None) or os.getenv("MODEL_PATH", "")
     if active_model_path and not os.path.isfile(active_model_path):
         from app.services.storage import ensure_model_cached
@@ -385,6 +385,9 @@ async def lifespan(app: FastAPI):
             await asyncio.to_thread(ensure_model_cached, os.path.basename(active_model_path))
         except Exception as ex:
             logger.warning(f"Could not cache active model from MinIO at startup: {ex}")
+    elif active_model_path and os.path.isfile(active_model_path):
+        from app.services.storage import ensure_model_backed_up_to_minio
+        asyncio.create_task(asyncio.to_thread(ensure_model_backed_up_to_minio, active_model_path))
 
     _processor_task = asyncio.create_task(poll_loop())
     # Prime the allowed-senders lookup once at startup.

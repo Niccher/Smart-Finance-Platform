@@ -42,21 +42,13 @@ class UploadsController extends BaseApiController
                 throw new \RuntimeException('Invalid file uploaded: ' . $file->getErrorString() . ' (code ' . $file->getError() . ')');
             }
 
-            $uploadPath = WRITEPATH . 'uploads/payloads/';
-            if (!is_dir($uploadPath)) {
-                mkdir($uploadPath, 0755, true);
-            }
-
             $newName = 'loot_' . $uuid . '.enc';
-            $file->move($uploadPath, $newName);
-            $filePath = $uploadPath . $newName;
+            $payloadContent = (string) file_get_contents($file->getTempName());
 
-            // Store in MinIO / S3 object storage with hybrid local fallback
-            try {
-                $storage = service('storage');
-                $storage->putPayload($newName, (string) file_get_contents($filePath));
-            } catch (\Throwable $storageEx) {
-                log_message('warning', 'Storage payload upload notice: ' . $storageEx->getMessage());
+            // Strict MinIO-first storage (falls back to local disk only if MinIO is unreachable)
+            $storage = service('storage');
+            if (!$storage->putPayload($newName, $payloadContent)) {
+                throw new \RuntimeException('Failed to persist encrypted SMS payload to object storage');
             }
 
             $data = [
