@@ -8,15 +8,18 @@ This document details transport protocols, sequences, and security contracts bet
 
 | Source | Destination | Transport | Auth Mechanism | Dev URL | Purpose |
 |--------|-------------|-----------|----------------|---------|---------|
-| **Android App** | WebApp API | HTTP GET / POST | Bearer SHA-256 / Query / POST Token | `http://10.0.2.2/api/v1/` | Payload upload, stats fetch, auth (Dual-Verb RESTful) |
-| **Android App** | WebApp Gateway | HTTP POST | Bearer / User Token | `http://10.0.2.2/api/v1/chat` | Conversational AI financial chat |
-| **WebApp** | ML Service | HTTP POST | Internal network | `http://ml-mpesa-analyzer:9050/` | Trigger user job, rescan, health, chat |
+| **Browser / Android** | Caddy Proxy | HTTP (80) / HTTPS (443) | TLS Internal / Cookie / Bearer | `https://smartfinance.local` / `http://10.0.2.2/` | Edge gateway routing `/`, `/api/v1/*`, `/ml/*`, `/logs*` |
+| **Android App** | WebApp API (via Caddy) | HTTP GET / POST | Bearer SHA-256 / Query / POST Token | `http://10.0.2.2/api/v1/` | Payload upload, stats fetch, auth (Dual-Verb RESTful) |
+| **Android App** | WebApp Gateway (via Caddy) | HTTP POST | Bearer / User Token | `http://10.0.2.2/api/v1/chat` | Conversational AI financial chat |
+| **WebApp** | ML Service | HTTP POST | Internal network (`X-Internal-Secret` optional) | `http://ml:9050/` (host `:8002`) | Trigger user job, rescan, health, chat |
 | **WebApp** | Redis | TCP (6379) | Socket / Host (`HOST_BIND_IP:6379`) | `redis:6379` | Session storage, cache, live telemetry |
+| **ML Service (Huey)** | Redis (DB 1) | TCP (6379) | Internal network | `redis://redis:6379/1` | Asynchronous SMS classification & vector indexing queue |
 | **WebApp** | MinIO S3 | HTTP PUT/GET (9000) | AWS SigV4 (`HOST_BIND_IP:9000`) | `http://minio:9000` | Archiving payloads, backups, exports |
 | **WebApp** | MySQL | TCP (3306) | User/Password (`HOST_BIND_IP:3306`) | `mysql:3306` | Web queries, Shield auth, inserts |
 | **ML Service** | MinIO S3 | HTTP GET/PUT (9000) | AWS SigV4 (boto3) | `http://minio:9000` | GGUF model distribution (`mpesa-models`) |
 | **ML Service** | MySQL | TCP (3306) | User/Password | `mysql:3306` | Polling, canonical SMS updates, metrics |
 | **FastAPI** | llama-server | HTTP POST | Localhost loopback | `http://localhost:8080/v1` | OpenAI-compatible completions |
+| **Caddy Proxy** | Dozzle | HTTP SSE (8080) | Internal network | `http://dozzle:8080/logs` | Real-time container log streaming |
 
 ### RESTful Protocol & Header Standards (`/api/v1`)
 All mobile and external client communication routed through `/api/v1` enforces standard RESTful semantics:

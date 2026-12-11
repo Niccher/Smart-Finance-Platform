@@ -1,6 +1,6 @@
-# Setup and Run Guide — M-Pesa Analyzer Platform
+# Setup and Run Guide — Smart Finance Platform
 
-This guide walks through starting and operating the full **M-Pesa Analyzer Platform** multi-container stack, which runs the CodeIgniter 4 WebApp, the Python FastAPI ML microservice, Redis 7 cache, MinIO S3 object storage, and MySQL 8.4.
+This guide walks through starting and operating the full **Smart Finance Platform** multi-container stack, which runs the Caddy 2 reverse proxy, CodeIgniter 4 WebApp, Python FastAPI ML microservice (with llama.cpp, Huey, and ChromaDB), Redis 7, MinIO S3 object storage, Dozzle log viewer, and MySQL 8.4.
 
 ---
 
@@ -8,12 +8,14 @@ This guide walks through starting and operating the full **M-Pesa Analyzer Platf
 
 - **Docker Engine** 24.0+ and **Docker Compose** v2
 - Host ports available:
-  - `80` (WebApp Dashboard)
-  - `8001` (FastAPI Microservice)
+  - `80` / `443` (Caddy Gateway — HTTP & HTTPS `smartfinance.local`)
+  - `8082` (Raw CodeIgniter 4 WebApp loopback)
+  - `8002` (FastAPI Microservice)
   - `8080` (llama-server)
   - `9000` (MinIO S3 API)
   - `9001` (MinIO Web Console)
-  - `6379` (Redis 7 Cache)
+  - `8888` (Dozzle Live Logs)
+  - `6379` (Redis 7 Cache & Huey Queue)
   - `3306` (MySQL Database)
 
 ---
@@ -69,7 +71,7 @@ During container boot:
 curl -f http://localhost/health
 
 # Check ML microservice health
-curl -f http://localhost:8001/health
+curl -f http://localhost:8002/health
 ```
 
 Expected ML response:
@@ -78,11 +80,12 @@ Expected ML response:
 ```
 
 ### Step 4: Access Interfaces
-- **Web Application Dashboard**: http://localhost
-- **AI Financial Assistant**: http://localhost/dashboard/chat
-- **Admin ML Config Panel**: http://localhost/admin/ml
-- **ML Swagger UI & Documentation**: http://localhost:8001/docs
-- **MinIO Web Console**: http://localhost:9001 (Credentials: `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` in `.env`)
+- **Web Application Dashboard**: `https://smartfinance.local` (or `http://localhost`)
+- **AI Financial Assistant**: `http://localhost/dashboard/chat`
+- **Admin ML Config Panel**: `http://localhost/admin/ml`
+- **ML Swagger UI & Documentation**: `http://localhost:8002/docs` (or `http://localhost/ml/docs`)
+- **MinIO Web Console**: `http://localhost:9001` (Credentials: `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` in `.env`)
+- **Live Container Logs (Dozzle)**: `http://localhost:8888/logs` (or `http://localhost/logs`)
 
 ### Step 5: Stopping the Stack
 ```bash

@@ -4,10 +4,12 @@ info:
   description: Combined API contract for the Smart Finance Platform CodeIgniter 4 WebApp and FastAPI ML microservice.
   version: 3.5.0
 servers:
+  - url: https://smartfinance.local
+    description: Caddy Edge Gateway (HTTPS Port 443)
   - url: http://localhost
-    description: WebApp & Mobile API Gateway (Port 80)
-  - url: http://localhost:8001
-    description: ML Intelligence Microservice (Internal Loopback Port 8001)
+    description: Caddy Edge Gateway (HTTP Port 80 — Mobile/Emulator Fallback)
+  - url: http://localhost:8002
+    description: ML Intelligence Microservice (Internal Loopback Port 8002)
 paths:
   /health:
     get:

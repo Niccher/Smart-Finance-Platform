@@ -27,7 +27,7 @@ Both services shared the identical MySQL 8.4 database schema (`db_mpesa_analyzer
    - Pros: Preserves 100% of Git commit history from both repositories; unifies `web/` and `ml/` subdirectories; single root Compose and documentation hub.
 
 ## Decision Outcome
-The platform is consolidated into a monorepo structure at `/home/niccher/Music/hosts/MPesa`:
+The platform is consolidated into a unified monorepo structure (`Smart-Finance-Platform`):
 - `web/`: CodeIgniter 4 application.
 - `ml/`: FastAPI microservice and llama.cpp runtime.
 - `docs/`: Centralized engineering and operator documentation hub adhering to `project-docs v3.1`.

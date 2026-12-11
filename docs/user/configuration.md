@@ -1,4 +1,4 @@
-# Configuration Guide — M-Pesa Analyzer Platform
+# Configuration Guide — Smart Finance Platform
 
 All multi-service configurations are managed via the `.env` file at the root of the monorepo.
 
@@ -8,11 +8,14 @@ All multi-service configurations are managed via the `.env` file at the root of 
 
 | Variable | Service | Default | Purpose |
 |---|---|---|---|
-| `HOST_BIND_IP` | Multi-service | `127.0.0.1` | Host interface IP binding for internal services (MySQL, Redis, ML, MinIO API) to prevent public exposure |
-| `WEB_PORT` | WebApp | `80` | Host published port for the CodeIgniter dashboard (gateway accessible externally) |
-| `ML_MPESA_ANALYZER_API_PORT` | ML | `8001` | Host published port for the FastAPI microservice |
+| `HOST_BIND_IP` | Multi-service | `127.0.0.1` | Host interface IP binding for internal services (MySQL, Redis, ML, MinIO API, Dozzle, Web raw) to prevent public exposure |
+| `HTTP_PORT` | Caddy | `80` | Public HTTP gateway port (mobile/emulator & local fallback) |
+| `HTTPS_PORT` | Caddy | `443` | Public HTTPS gateway port (`https://smartfinance.local`) |
+| `WEB_RAW_PORT` | WebApp | `8082` | Direct loopback host port for the CodeIgniter container (primary traffic goes via Caddy) |
+| `ML_MPESA_ANALYZER_API_PORT` | ML | `8002` | Host published port for the FastAPI microservice |
 | `ML_MPESA_ANALYZER_LLAMA_PORT` | ML | `8080` | Host published port for the local llama-server |
-| `REDIS_PORT` | Redis | `6379` | Host published port for Redis 7 Cache |
+| `DOZZLE_PORT` | Dozzle | `8888` | Direct host port for real-time container logs (also proxied at `/logs`) |
+| `REDIS_PORT` | Redis | `6379` | Host published port for Redis 7 Cache & Huey Queue |
 | `MINIO_API_PORT` | MinIO | `9000` | Host published port for MinIO S3 API |
 | `MINIO_CONSOLE_PORT` | MinIO | `9001` | Host published port for MinIO Web Console |
 | `MYSQL_HOST_PORT` | MySQL | `3306` | Host published port for external MySQL connections |
@@ -37,12 +40,13 @@ All multi-service configurations are managed via the `.env` file at the root of 
 | Variable | Default | Purpose |
 |---|---|---|
 | `CI_ENVIRONMENT` | `production` | CodeIgniter mode (`development` or `production`) |
-| `app.baseURL` | `http://localhost/` | Base URL used for link generation and redirects |
-| `ML_BACKEND_URL` | `http://ml-mpesa-analyzer:9050` | Microservice URL used by WebApp commands |
+| `app.baseURL` | `https://smartfinance.local/` | Base URL used for link generation and redirects |
+| `ML_BACKEND_URL` | `http://ml:9050` | Microservice URL used by WebApp commands |
 | `MPESA_CRYPT_KEY` | *(Set in .env)* | 16-byte key for AES-128-CBC decryption |
 | `MPESA_CRYPT_IV` | *(Set in .env)* | Fallback 16-byte IV for legacy uploads |
 | `SUPERADMIN_EMAIL` | `superadmin@mpesa-analyzer.local` | Email of seeded superadmin user |
 | `SUPERADMIN_PASSWORD` | *(Set in .env)* | Initial password of seeded superadmin user |
+| `DISABLE_SEED_ADMIN_ON_FIRST_USER` | `false` | When `true`, automatically deactivates the seeded superadmin once the first human user registers |
 
 ---
 

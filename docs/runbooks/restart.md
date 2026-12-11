@@ -47,4 +47,4 @@ docker compose up -d
 Check health status of all containers:
 ```bash
 docker compose ps
-```\n
+```

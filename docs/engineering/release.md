@@ -31,4 +31,4 @@ Before tagging a new release across repositories:
 3. **WebApp**:
    - Update `app/Config/version.json` with new release tag.
    - Verify all database migrations run cleanly: `php spark migrate`.
-   - Validate documentation quality using `lint-docs.py`.\n
+   - Validate documentation quality using `lint-docs.py`.

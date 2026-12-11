@@ -6,14 +6,18 @@ This document details the multi-process orchestration, container entrypoint sequ
 
 ## 1. Multi-Container Infrastructure Topology
 
-The system deploys via a unified root `docker-compose.yml` comprising four dedicated services:
+The system deploys via a unified root `docker-compose.yml` on the `smart-finance-network` bridge comprising **8 services**:
 
 | Service Name | Container Name | Base Image / Runtime | Exposed Ports | Role & Volume Mounts |
 |---|---|---|---|---|
-| `web` | `mpesa-web` | PHP 8.4 Apache Debian | `80:80` | WebApp UI, REST gateway, cron daemon. Mounts `web/writable/` for logs and encrypted payloads. |
-| `ml` | `ml-mpesa-analyzer` | Python 3.12 slim | `8001:9050` | FastAPI microservice & co-located `llama-server`. Mounts `./ml/models/` for GGUF weights. |
-| `redis` | `mpesa-redis` | Redis 7.2 Alpine | `6379:6379` | In-memory session store & query accelerator. Configured with 128 MB `volatile-lru` eviction. |
-| `mysql` | `mpesa-db` | MySQL 8.4 LTS | `3306:3306` | Relational database. Mounts persistent named volume `mpesa_db_data:/var/lib/mysql`. |
+| `caddy` | `smart-finance-caddy` | Caddy 2 Alpine | `80:80`, `443:443` | Reverse proxy (`Caddyfile`), local TLS (`smartfinance.local`), routes `/` → `web`, `/ml/*` → `ml`, `/logs*` → `dozzle`. |
+| `web` | `smart-finance-web` | PHP 8.4 Apache Debian | `127.0.0.1:8082:80` | WebApp UI, REST gateway, cron daemon. Mounts `./web/app`, `./web/public`, and volume `smart-finance-web-writable`. |
+| `ml` | `smart-finance-ml` | Python 3.12 slim | `127.0.0.1:8002:9050`, `127.0.0.1:8080:8080` | FastAPI microservice, Huey worker, ChromaDB vector store, and co-located `llama-server`. Mounts `./ml/app` and `./ml/models`. |
+| `mysql` | `smart-finance-mysql` | MySQL 8.4 LTS | `127.0.0.1:3306:3306` | Relational database (`db_mpesa_analyzer`). Mounts persistent named volume `smart-finance-mysql-data:/var/lib/mysql`. |
+| `redis` | `smart-finance-redis` | Redis 7 Alpine | `127.0.0.1:6379:6379` | In-memory session store, query cache, and Huey queue (128 MB `allkeys-lru`, AOF). Volume `smart-finance-redis-data`. |
+| `minio` | `smart-finance-minio` | MinIO S3 | `127.0.0.1:9000:9000`, `9001:9001` | S3-compatible object storage & web console. Volume `smart-finance-minio-data:/data`. |
+| `minio-init` | `smart-finance-minio-init` | MinIO Client (`mc`) | *(one-shot)* | Provisions S3 buckets (`mpesa-payloads`, `mpesa-backups`, `mpesa-models`, `mpesa-exports`) and ILM expiry rules (90d / 7d). |
+| `dozzle` | `smart-finance-dozzle` | Dozzle | `127.0.0.1:8888:8080` | Real-time container log viewer (`DOZZLE_BASE=/logs`), read-only `/var/run/docker.sock` mount. |
 
 ---
 

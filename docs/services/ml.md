@@ -66,4 +66,15 @@ The `ml/` microservice exposes a contextual assistant endpoint for client applic
 - **Context Injection**: Automatically calls `fetch_user_financial_aggregation(user_id)` to inject the user's spending totals, income, and transaction counts into the system prompt.
 - **Language Support**: Native support for English and Kenyan Sheng financial dialect.
 - **Audit & Telemetry**: Every interaction logs latency and token usage into `tbl_LLM_Calls`.
-\n
+
+---
+
+## 6. Vector Search (ChromaDB) & Background Queue (Huey)
+
+- **ChromaDB Persistent Store** (`ml/app/services/vector_store.py`):
+  - Persist directory: `CHROMA_PERSIST_DIR` (default `/models/chroma_db`).
+  - Collection: `smart_finance_transactions` using **cosine** distance (`{"hnsw:space": "cosine"}`).
+  - Multi-tenant isolation: every semantic query filters by `where={"user_id": str(user_id)}`.
+- **Huey Task Queue** (`ml/app/tasks/huey_app.py`):
+  - Backed by Redis DB 1 (`REDIS_URL=redis://redis:6379/1`, queue name `smart_finance_tasks`).
+  - Handles asynchronous SMS classification, vector indexing, and retry workflows without blocking FastAPI request workers.

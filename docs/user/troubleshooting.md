@@ -1,4 +1,4 @@
-# Troubleshooting Guide (Operator) — M-Pesa Analyzer Platform
+# Troubleshooting Guide (Operator) — Smart Finance Platform
 
 Common operational issues and remedies when running the multi-container monorepo stack.
 
@@ -21,14 +21,14 @@ Common operational issues and remedies when running the multi-container monorepo
 
 ---
 
-## 2. Port Conflict on 80, 8001, or 3306
+## 2. Port Conflict on 80, 443, 8002, or 3306
 
 **Symptom**: `bind: address already in use` during `docker compose up` or `deploy.sh`.
 
 **Remedy**:
 Update the conflicting port in your `.env` file:
-- `WEB_PORT=8081`
-- `ML_MPESA_ANALYZER_API_PORT=8002`
+- `HTTP_PORT=8081` / `HTTPS_PORT=8443`
+- `ML_MPESA_ANALYZER_API_PORT=8003`
 - `MYSQL_HOST_PORT=3307`
 Then restart: `docker compose up -d` or `bash scripts/deploy.sh`.
 
@@ -79,5 +79,5 @@ Then restart: `docker compose up -d` or `bash scripts/deploy.sh`.
 2. Navigate to **Admin -> ML Config** and verify that **Auto-Jobs** is switched to **Enabled**.
 3. Alternatively, trigger an on-demand batch run:
    ```bash
-   curl -X POST http://localhost:8001/process/trigger
+   curl -X POST http://localhost:8002/process/trigger
    ```

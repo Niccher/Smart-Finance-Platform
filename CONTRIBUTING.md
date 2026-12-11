@@ -1,6 +1,6 @@
 # Contributing to Smart Finance Platform
 
-Thank you for your interest in contributing to the **Smart Finance Platform**! We welcome community contributions to improve our transaction parsers, machine learning models, Redis performance, and conversational financial advisor.
+Thank you for your interest in contributing to the **Smart Finance Platform**! This is an open-source **work-in-progress hobby project built to scale**, and we warmly welcome fellow coders to help improve transaction parsers, LLM prompts, ChromaDB semantic search, Huey/Redis workflows, and the conversational financial advisor.
 
 ---
 
@@ -24,9 +24,10 @@ All contributors are expected to uphold our [Code of Conduct](CODE_OF_CONDUCT.md
    docker compose up --build -d
    ```
 4. **Access Running Services**:
-   - WebApp: `http://localhost`
+   - WebApp: `https://smartfinance.local` (or `http://localhost`)
    - AI Chat: `http://localhost/dashboard/chat`
-   - ML Swagger Docs: `http://localhost:8001/docs`
+   - ML Swagger Docs: `http://localhost:8002/docs` (or `http://localhost/ml/docs`)
+   - Live Logs (Dozzle): `http://localhost/logs`
 
 ---
 
@@ -67,8 +68,13 @@ Before opening a pull request, ensure all linters and tests pass:
 
 ## Pull Request Lifecycle
 
-1. Create a descriptive feature branch:
+This repository uses a **two-branch workflow**:
+- `main` — stable, release-ready code.
+- `dev` — active integration and staging branch for all ongoing work.
+
+1. Sync with `dev` and create a descriptive feature branch:
    ```bash
+   git checkout dev
    git checkout -b feat/support-new-bank-parser
    ```
 2. Write clean, self-documenting code with informative commit messages following [Conventional Commits](https://www.conventionalcommits.org/):
@@ -78,4 +84,4 @@ Before opening a pull request, ensure all linters and tests pass:
    ```bash
    git push origin feat/support-new-bank-parser
    ```
-4. Open a Pull Request targeting `main`. Fill in the PR template with testing notes and screenshots.
+4. Open a Pull/Merge Request targeting **`dev`** with testing notes and screenshots (stable releases are promoted from `dev` to `main`).
