@@ -1,6 +1,6 @@
 # Smart Finance Platform
 
-[![Release](https://img.shields.io/badge/Release-v3.5.0-blue.svg)](https://github.com/Niccher/Smart-Finance-Platform/releases)
+[![Release](https://img.shields.io/badge/Release-v3.6.0-blue.svg)](https://github.com/Niccher/Smart-Finance-Platform/releases)
 [![Status](https://img.shields.io/badge/Status-Work_in_Progress-orange.svg)](CONTRIBUTING.md)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![PHP](https://img.shields.io/badge/PHP-8.4-777BB4.svg)](https://www.php.net/)
@@ -8,10 +8,10 @@
 [![Docker](https://img.shields.io/badge/Docker-8_Containers-2496ED.svg)](docker-compose.yml)
 [![Companion App](https://img.shields.io/badge/Companion_App-Smart--Finance--Android-green.svg)](https://github.com/Niccher/Smart-Finance-Android)
 
-Self-hosted financial intelligence platform and mobile API gateway for M-Pesa, Commercial Banking, SACCO, and Digital Credit SMS transactions. It ingests AES-128 encrypted SMS payloads from the [Smart-Finance-Android](https://github.com/Niccher/Smart-Finance-Android) companion app, persists canonical records, runs local or cloud LLM classification and semantic search, and powers a web dashboard + AI financial chat.
+Self-hosted financial intelligence platform and mobile API gateway for M-Pesa, Commercial Banking, SACCO, and Digital Credit SMS transactions. It ingests AES-128 encrypted SMS payloads from [Smart-Finance-Android](https://github.com/Niccher/Smart-Finance-Android), persists canonical records, runs local or cloud LLM classification and semantic search, and powers a web dashboard + AI financial chat.
 
 > [!NOTE]
-> **Hobby Project Built to Scale — Work in Progress:** This started as a personal hobby project, engineered with production-grade primitives (Caddy reverse proxy, Redis 7 + Huey task queues, MinIO S3 object storage, ChromaDB vector search, and MySQL 8.4) so it can scale cleanly to high transaction volumes. It is actively evolving and **fellow coders are warmly invited to collaborate** — see [CONTRIBUTING.md](CONTRIBUTING.md) to jump in!
+> **Hobby Project Built for 1–20 Users & Engineered to Scale — Work in Progress:** Designed out of the box for personal or family/small-group deployments (~1–20 users on a single 4–8 GB host), yet built with production primitives (Caddy, Redis 7 + Huey, MinIO S3, ChromaDB, MySQL 8.4) so you can scale vertically or horizontally via Docker. **Fellow coders are warmly invited to collaborate** — see [CONTRIBUTING.md](CONTRIBUTING.md)!
 
 **Tech Stack:** Caddy 2 · PHP 8.4 (CodeIgniter 4 + Shield) · Python 3.12 (FastAPI, llama.cpp / Qwen2.5, Huey, ChromaDB) · MySQL 8.4 · Redis 7 · MinIO (S3) · Dozzle · Docker Compose
 
@@ -21,41 +21,53 @@ Self-hosted financial intelligence platform and mobile API gateway for M-Pesa, C
 
 ## How the Ecosystem & Containers Interact
 
-This repository is the **central backend platform**; [Smart-Finance-Android](https://github.com/Niccher/Smart-Finance-Android) is the **mobile edge client** that captures SMS on-device, encrypts payloads with dynamic-IV AES-128-CBC, and talks exclusively to the Caddy gateway (`HTTP :80` / `HTTPS :443`).
+This repository is the **central backend platform**; [Smart-Finance-Android](https://github.com/Niccher/Smart-Finance-Android) is the **mobile edge client** (cloned and built locally in Android Studio) that encrypts SMS with dynamic-IV AES-128-CBC and talks exclusively to Caddy (`:80` / `:443`).
 
 | Container | Ports | Role & Interaction |
 |---|---|---|
 | **`caddy`** | `80`, `443` | Edge reverse proxy (`https://smartfinance.local`). Routes `/` & `/api/v1/*` → `web`, `/ml/*` → `ml`, and `/logs*` → `dozzle`. |
-| **`web`** | `8082` (raw) | CodeIgniter 4 dashboard & mobile API gateway. Decrypts SMS, serves Shield auth, proxies AI chat to `ml:9050`, caches in `redis`, archives blobs to `minio`, writes to `mysql`. |
-| **`ml`** | `8002`, `8080` | FastAPI (`:9050`), local `llama-server` (`:8080`), **Huey** worker (`redis` DB 1), and **ChromaDB** semantic index (`/models/chroma_db`). Classifies SMS, pulls GGUF weights from `minio`, writes canonical updates to `mysql`. |
+| **`web`** | `8082` (raw) | CodeIgniter 4 dashboard & mobile API gateway. Enforces Shield Bearer auth, decrypts SMS, proxies AI chat to `ml:9050`, caches in `redis`, archives blobs to `minio`, writes to `mysql`. |
+| **`ml`** | `8002`, `8080` | FastAPI (`:9050`), local `llama-server` (`:8080`), **Huey** worker (`redis` DB 1), and **ChromaDB** cosine index (`/models/chroma_db`). Pulls GGUF weights from `minio`, writes canonical updates to `mysql`. |
 | **`mysql`** | `3306` | Shared MySQL 8.4 database (`db_mpesa_analyzer`) owned by `web` migrations and queried by `web` and `ml`. |
 | **`redis`** | `6379` | Redis 7 session store, LLM/query cache, and Huey job broker (auto-failover to MySQL sessions if offline). |
-| **`minio` + `minio-init`** | `9000`, `9001` | S3-compatible object store + auto-bucket bootstrap (`mpesa-payloads`, `mpesa-backups`, `mpesa-models`, `mpesa-exports`). |
+| **`minio` + `minio-init`** | `9000`, `9001` | S3-compatible object store + auto-bucket bootstrap (`mpesa-payloads` 90d ILM, `mpesa-backups`, `mpesa-models`, `mpesa-exports` 7d ILM). |
 | **`dozzle`** | `8888` (`/logs`) | Real-time Docker container log viewer proxied under `/logs`. |
 
 ---
 
-## Prerequisites
+## Local LLM (GGUF), Quantization & Frontier Models
 
-- **Option A — Docker (Recommended):** Git, Docker Engine 24+ & Compose v2, 4 GB+ RAM (8 GB recommended for local CPU LLM inference).
-- **Option B — Native (Advanced):** PHP 8.4+, Composer 2, Python 3.12+, `llama-server`, MySQL 8.4, Redis 7, MinIO. See [docs/engineering/local-development.md](docs/engineering/local-development.md).
+- **Default Local Model**: `qwen2.5-1.5b-instruct-q4_k_m.gguf` (**1.5B params, `Q4_K_M` 4-bit quantization**, ~1.1 GB disk / ~1.5–2.5 GB RAM, 16k context). `Q4_K_M` is chosen as the CPU sweet spot (~75% smaller than FP16 with strong JSON extraction accuracy and 20–30 tok/s on 2–4 cores).
+- **Upgrading Local Models**: Larger GGUF models (3B / 7B / 14B) and less quantization (`Q5_K_M`, `Q6_K`, `Q8_0`) improve complex Sheng/English reasoning and reduce extraction errors at the cost of higher RAM/GPU (`N_GPU_LAYERS`).
+- **Frontier Cloud Models**: Set `LLM_ENGINE=external` (or `LLM_FALLBACK_ENABLED=true`) with an API key (OpenAI, Gemini, DeepSeek, Groq, etc.) for high-throughput reasoning. Note: external APIs send transaction context off-premise; keep `LLM_ENGINE=local` for 100% on-premise privacy. See [docs/services/ml.md](docs/services/ml.md).
 
 ---
 
-## Setup and Run
+## Setup and Run (`git clone` + Dynamic Keys)
 
-### Option 1 — Automated Pipeline (Recommended)
+> [!TIP]
+> **Install via `git clone`:** Use `git clone` (no manual ZIP download needed; annotated release tags are available for version pinning). `.env.example` contains **non-functional placeholders only** — never commit `.env`.
+
+### Prerequisites
+- **Docker (Recommended):** Git, Docker Engine 24+ & Compose v2, 4 GB+ RAM (8 GB recommended for local LLM).
+- **Native (Advanced):** PHP 8.4+, Composer 2, Python 3.12+, `llama-server`, MySQL 8.4, Redis 7, MinIO. See [docs/engineering/local-development.md](docs/engineering/local-development.md).
+
+### Option 1 — Automated Pipeline with Dynamic Secret Generation (Recommended)
 ```bash
+git clone https://github.com/Niccher/Smart-Finance-Platform.git
+cd Smart-Finance-Platform
 bash scripts/deploy.sh
 ```
-Detects your host IP, checks RAM/disk, generates `.env`, builds all 8 containers, runs migrations + all 6 seeders, and validates health probes.
+On first run, `scripts/deploy.sh` creates a git-ignored `.env` (`chmod 600`) and dynamically generates unique credentials so no default secrets are ever exposed:
+- **Service passwords & internal secrets**: `<container>_YYYY_MM_DD_<8-char hex>` (e.g., `mysql_2026_12_12_a1b2c3d4`, `minio_…`, `admin_…`, `ml_…`).
+- **AES-128-CBC encryption keys**: exact 16-byte random hex for `MPESA_CRYPT_KEY` and `MPESA_CRYPT_IV` (copy these into `Smart-Finance-Android/local.properties` before building the Android app).
+- Re-running `deploy.sh` preserves existing credentials cleanly.
 
 ### Option 2 — Manual Docker Compose
 ```bash
-cp .env.example .env
+cp .env.example .env   # Replace all GENERATE_ON_DEPLOY placeholders first
 docker compose up --build -d
-curl -f http://localhost/health
-curl -f http://localhost:8002/health
+curl -f http://localhost/health && curl -f http://localhost:8002/health
 ```
 Stop cleanly (preserving volumes): `docker compose down`
 
@@ -68,26 +80,17 @@ Stop cleanly (preserving volumes): `docker compose down`
 
 ---
 
-## Configuration Users May Change
+## Scaling, Privacy & Data Governance
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `HOST_BIND_IP` | `127.0.0.1` | Loopback bind for internal services (`mysql`, `redis`, `ml`, `minio`) |
-| `HTTP_PORT` / `HTTPS_PORT` | `80` / `443` | Public Caddy gateway ports |
-| `WEB_RAW_PORT` / `ML_MPESA_ANALYZER_API_PORT` | `8082` / `8002` | Direct host ports for WebApp and FastAPI |
-| `LLM_ENGINE` / `STORAGE_DRIVER` | `local` / `minio` | Inference engine (`local` / `external`) and S3 storage driver |
-| `DISABLE_SEED_ADMIN_ON_FIRST_USER` | `false` | Auto-deactivate seeded admin once first human registers |
-
-Full reference: [docs/user/configuration.md](docs/user/configuration.md).
+- **Scaling via Docker**: Runs 1–20 users out of the box. Scale vertically (larger container CPU/RAM, GPU `N_GPU_LAYERS`, higher Redis/MySQL memory, external LLM) or horizontally (multiple `web` & `ml`/Huey replicas behind Caddy, ChromaDB server mode, managed DB/S3). See [docs/architecture/deployment.md](docs/architecture/deployment.md).
+- **Multi-Tenant Privacy**: Every API route, SQL query, and ChromaDB semantic search is strictly scoped to the authenticated Shield `user_id`, preventing cross-tenant data mixups. MinIO ILM auto-purges raw encrypted payloads after 90 days and exports after 7 days. See [docs/architecture/threat-model.md](docs/architecture/threat-model.md).
 
 ---
 
-## Something Went Wrong?
+## Configuration & Troubleshooting
 
-- **Port conflict (`80`, `443`, `8002`, `3306`)**: Override ports in `.env` and re-run `docker compose up -d`.
-- **MySQL or ML unhealthy**: Inspect with `docker compose logs mysql` or `docker compose logs ml` (or `/logs` in Dozzle).
-- **Web 500 error**: Ensure `chmod -R 775 web/writable`.
-- Detailed remedies: [docs/user/troubleshooting.md](docs/user/troubleshooting.md).
+- **Ports / Env Reference**: `HOST_BIND_IP` (`127.0.0.1`), `HTTP_PORT` (`80`), `HTTPS_PORT` (`443`), `ML_MPESA_ANALYZER_API_PORT` (`8002`), `LLM_ENGINE` (`local`). Full list: [docs/user/configuration.md](docs/user/configuration.md).
+- **Common Fixes**: Port conflicts → override in `.env`; unhealthy DB/ML → `docker compose logs <service>`; Web 500 → `chmod -R 775 web/writable`. Details: [docs/user/troubleshooting.md](docs/user/troubleshooting.md).
 
 ---
 

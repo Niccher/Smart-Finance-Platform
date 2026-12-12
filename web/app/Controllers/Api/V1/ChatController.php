@@ -10,20 +10,22 @@ class ChatController extends BaseApiController
 
     /**
      * Mobile API endpoint: POST /api/v1/chat
-     * Accepts { user_id, message, history } directly from mobile client.
+     * Requires a valid Shield Bearer token; derives user_id strictly from the authenticated user.
      */
     public function apiChat()
     {
+        $user = $this->getUserFromToken();
+        if (!$user) {
+            return $this->response->setStatusCode(401)->setJSON([
+                'error' => 'Unauthorized. Valid Bearer token required.',
+            ]);
+        }
+        $userId = (string) $user->id;
+
         $json = $this->request->getJSON(true);
         if (!$json) {
             $raw = $this->request->getBody();
             $json = json_decode($raw, true) ?? [];
-        }
-
-        $userId = trim((string)($json['user_id'] ?? $this->request->getHeaderLine('X-User-Id')));
-        if (empty($userId)) {
-            $user = $this->getUserFromToken();
-            $userId = $user ? (string)$user->id : 'mobile_user';
         }
 
         $message = trim((string)($json['message'] ?? ''));
@@ -70,16 +72,22 @@ class ChatController extends BaseApiController
             'history' => is_array($history) ? $history : [],
         ]);
 
+        $headers = [
+            'Content-Type: application/json',
+            'Accept: application/json',
+        ];
+        $mlSecret = trim((string) env('ML_INTERNAL_SECRET', ''));
+        if ($mlSecret !== '') {
+            $headers[] = 'X-Internal-Secret: ' . $mlSecret;
+        }
+
         $ch = curl_init($fastApiUrl);
         curl_setopt($ch, CURLOPT_POST, true);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
         curl_setopt($ch, CURLOPT_TIMEOUT, 60);
         curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, [
-            'Content-Type: application/json',
-            'Accept: application/json',
-        ]);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
 
         $resp = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -200,10 +208,17 @@ class ChatController extends BaseApiController
         $mlBase = rtrim((string) config('MlBackend')->baseUrl, '/');
         $fastApiUrl = $mlBase . '/api/v1/chat/info';
 
+        $infoHeaders = ['Accept: application/json'];
+        $mlSecret = trim((string) env('ML_INTERNAL_SECRET', ''));
+        if ($mlSecret !== '') {
+            $infoHeaders[] = 'X-Internal-Secret: ' . $mlSecret;
+        }
+
         $ch = curl_init($fastApiUrl);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 3);
         curl_setopt($ch, CURLOPT_TIMEOUT, 6);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $infoHeaders);
         $resp = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $curlErr = curl_error($ch);

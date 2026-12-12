@@ -55,6 +55,27 @@ All SMS transaction loot uploaded from the Android client is encrypted on-device
 4. **Server Decryption**: `CryptoHelper::decryptPayload()` extracts the initial 16 bytes, applies `openssl_decrypt()`, and parses the underlying JSON.
 
 ### Internal Microservice Protection
-Internal communication between CodeIgniter 4 and the FastAPI ML service (`http://ml-mpesa-analyzer:9050`) is restricted to the internal Docker network. When `ML_INTERNAL_SECRET` is configured:
-- WebApp includes the `X-Internal-Secret: <secret>` HTTP header.
+Internal communication between CodeIgniter 4 and the FastAPI ML service (`http://ml:9050`) is restricted to the internal Docker network (`smart-finance-network`). `scripts/deploy.sh` dynamically generates `ML_INTERNAL_SECRET` (`ml_YYYY_MM_DD_<8hex>`):
+- WebApp (`UploadsController`, `ChatController`, admin proxies) includes the `X-Internal-Secret: <secret>` HTTP header.
 - FastAPI's `verify_internal_service_secret` middleware rejects unauthorized or external requests with HTTP 403 Forbidden.
+
+---
+
+## 4. Privacy, Data Governance & Multi-Tenant Isolation at Scale
+
+When scaling beyond a single user or family group (~1–20 users) to larger multi-tenant deployments, the platform enforces strict tenant isolation and lifecycle governance across every layer:
+
+1. **Identity & Strict Tenant Scoping (No Data Mixups)**:
+   - **API & Chat Auth**: All `/api/v1/*` endpoints (including `POST /api/v1/chat`, `GET /api/v1/chat/history`, `DELETE /api/v1/chat/history`, and uploads) resolve the caller strictly from their SHA-256 hashed Shield access token (`BaseApiController::getUserFromToken()`). Client-supplied `user_id` fields or headers are never trusted.
+   - **Relational Isolation (MySQL)**: Every transaction, device, loot batch, and chat message is bound to `user_id` (`loot_user_id`, `sms_user_id`, `device_user_id`), and all queries filter by the authenticated user's ID.
+   - **Vector Isolation (ChromaDB)**: `VectorStoreService::search_semantic()` enforces metadata filtering (`where={"user_id": str(user_id)}`) so semantic search results never cross tenant boundaries.
+   - **Per-Deployment Secret Isolation**: `scripts/deploy.sh` generates unique MySQL, MinIO, SuperAdmin, ML internal, and AES-128 keys per installation (`chmod 600 .env`) with zero hardcoded production secrets in Git.
+2. **Data Retention & Right-to-Deletion**:
+   - **Automated MinIO ILM**: Raw encrypted upload archives in `mpesa-payloads` expire automatically after **90 days**; user export downloads in `mpesa-exports` expire after **7 days**.
+   - **Account & Device Purge**: Account deletion removes linked devices (`tbl_Devices`), Shield identities (`auth_identities`), group memberships, and user records.
+3. **Scaling Privacy Checklist (100+ Users)**:
+   - Enforce **HTTPS/TLS** end-to-end via Caddy with a real domain certificate (Let's Encrypt) rather than LAN HTTP.
+   - Enable **MySQL encryption at rest** and **MinIO Server-Side Encryption (SSE-KMS / SSE-S3)**.
+   - Consider moving from a single deployment-wide `MPESA_CRYPT_KEY` to **per-user / per-device key derivation** alongside TLS.
+   - If enabling **external frontier LLM APIs** (`LLM_ENGINE=external`), obtain user consent and redact personal identifiers (names, phone numbers, account numbers) before transmitting prompt context off-premise.
+

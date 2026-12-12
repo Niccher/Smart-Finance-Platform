@@ -2,6 +2,12 @@
 
 All multi-service configurations are managed via the `.env` file at the root of the monorepo.
 
+> [!IMPORTANT]
+> **How `.env.example` and Dynamic Keys Work:** `.env.example` contains **non-functional `GENERATE_ON_DEPLOY` placeholders only** and is safe to track in Git. Running `bash scripts/deploy.sh` automatically copies `.env.example` to `.env` (`chmod 600`, git-ignored) and generates unique secrets:
+> - **Container/Service Credentials** (`MYSQL_ROOT_PASSWORD`, `DB_PASSWORD`, `MINIO_ROOT_PASSWORD`, `SUPERADMIN_PASSWORD`, `ML_INTERNAL_SECRET`): `<container>_YYYY_MM_DD_<8-char random hex>` (e.g., `mysql_2026_12_12_a1b2c3d4`).
+> - **AES-128-CBC Payload Keys** (`MPESA_CRYPT_KEY`, `MPESA_CRYPT_IV`): exact 16-byte random hex strings (`openssl rand -hex 8`). Copy these into `Smart-Finance-Android/local.properties` before building the Android app.
+> - Re-running `deploy.sh` is **idempotent** and preserves already-generated credentials.
+
 ---
 
 ## 1. Stack & Port Variables

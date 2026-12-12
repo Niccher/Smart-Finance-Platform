@@ -209,61 +209,142 @@ set_env() {
     fi
 }
 
+gen_hex() {
+    local BYTES="$1"
+    if command -v openssl >/dev/null 2>&1; then
+        openssl rand -hex "$BYTES"
+    else
+        od -An -tx1 -N "$BYTES" /dev/urandom | tr -d ' \n'
+    fi
+}
+
+# Generates container_name_YYYY_MM_DD_<8-char random hex>
+gen_named_secret() {
+    local PREFIX="$1"
+    local DATE_STAMP
+    DATE_STAMP=$(date +%Y_%m_%d)
+    echo "${PREFIX}_${DATE_STAMP}_$(gen_hex 4)"
+}
+
+# Generates exact 16-char (16-byte) random hex for AES-128-CBC key/IV
+gen_aes16_hex() {
+    gen_hex 8
+}
+
+is_placeholder_secret() {
+    local VAL="$1"
+    case "$VAL" in
+        ""|"GENERATE_ON_DEPLOY"|"CHANGE_ME"*|"root_password"|"change_this_"*|"0123456789abcdef0123456789abcdef"|"a:r2yt>N3_\\Py,f="|"a:r2yt>N3_\\\\Py,f="|"[M[@_w[F4a>yQsJW")
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
 # Auto-migrate legacy development ports (9002, 9021, 9022, 9306) to standard production ports
-CURR_WEB=$(grep "^WEB_PORT" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || true)
+CURR_HTTP=$(grep "^HTTP_PORT=" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || true)
+[ -z "$CURR_HTTP" ] && set_env "HTTP_PORT" "80"
+CURR_HTTPS=$(grep "^HTTPS_PORT=" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || true)
+[ -z "$CURR_HTTPS" ] && set_env "HTTPS_PORT" "443"
+CURR_WEB_RAW=$(grep "^WEB_RAW_PORT=" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || true)
+[ -z "$CURR_WEB_RAW" ] && set_env "WEB_RAW_PORT" "8082"
+
+CURR_WEB=$(grep "^WEB_PORT=" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || true)
 if [ "$CURR_WEB" = "9002" ] || [ -z "$CURR_WEB" ]; then
-    set_env "WEB_PORT" "80"
+    set_env "WEB_PORT" "${CURR_HTTP:-80}"
 fi
 
-CURR_ML=$(grep "^ML_MPESA_ANALYZER_API_PORT" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || true)
+CURR_ML=$(grep "^ML_MPESA_ANALYZER_API_PORT=" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || true)
 if [ "$CURR_ML" = "9021" ] || [ "$CURR_ML" = "8001" ] || [ -z "$CURR_ML" ]; then
     set_env "ML_MPESA_ANALYZER_API_PORT" "8002"
 fi
 
-CURR_LLAMA=$(grep "^ML_MPESA_ANALYZER_LLAMA_PORT" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || true)
+CURR_LLAMA=$(grep "^ML_MPESA_ANALYZER_LLAMA_PORT=" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || true)
 if [ "$CURR_LLAMA" = "9022" ] || [ -z "$CURR_LLAMA" ]; then
     set_env "ML_MPESA_ANALYZER_LLAMA_PORT" "8080"
 fi
 
-CURR_MYSQL=$(grep "^MYSQL_HOST_PORT" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || true)
+CURR_MYSQL=$(grep "^MYSQL_HOST_PORT=" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || true)
 if [ "$CURR_MYSQL" = "9306" ] || [ -z "$CURR_MYSQL" ]; then
     set_env "MYSQL_HOST_PORT" "3306"
 fi
 
-# Auto-patch MPESA_CRYPT_KEY if using placeholder or missing
-CURR_KEY=$(grep "^MPESA_CRYPT_KEY" .env 2>/dev/null | cut -d'=' -f2 | tr -d " '\"" || true)
-if [ "$CURR_KEY" = "0123456789abcdef0123456789abcdef" ] || [ -z "$CURR_KEY" ]; then
-    set_env "MPESA_CRYPT_KEY" "'a:r2yt>N3_\\\\Py,f='"
-    set_env "MPESA_CRYPT_IV" "'[M[@_w[F4a>yQsJW'"
-    log "Synchronized MPESA_CRYPT_KEY with Android app cryptographic specifications"
-fi
+# ── Dynamic Secret Generation (Idempotent — never overwrites existing custom keys) ──
+GENERATED_SECRETS=false
 
-# Resolve Ports & Bind Host (preserve user-customized .env values)
-WEB_PORT=$(grep "^WEB_PORT" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "80")
-[ -z "$WEB_PORT" ] && WEB_PORT="80"
-ML_PORT=$(grep "^ML_MPESA_ANALYZER_API_PORT" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "8002")
-[ -z "$ML_PORT" ] && ML_PORT="8002"
-MYSQL_PORT=$(grep "^MYSQL_HOST_PORT" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "3306")
-[ -z "$MYSQL_PORT" ] && MYSQL_PORT="3306"
-DOZZLE_PORT=$(grep "^DOZZLE_PORT" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "8888")
-[ -z "$DOZZLE_PORT" ] && DOZZLE_PORT="8888"
-MINIO_CONSOLE_PORT=$(grep "^MINIO_CONSOLE_PORT" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "9001")
-[ -z "$MINIO_CONSOLE_PORT" ] && MINIO_CONSOLE_PORT="9001"
-HOST_BIND=$(grep "^HOST_BIND_IP" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "127.0.0.1")
-[ -z "$HOST_BIND" ] && HOST_BIND="127.0.0.1"
-CURR_CI_ENV=$(grep "^CI_ENVIRONMENT" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || true)
-[ -z "$CURR_CI_ENV" ] && CURR_CI_ENV="production"
-
-# Synchronize MYSQL_ROOT_PASSWORD and DB_PASSWORD if only one was customized
-CURR_ROOT_PW=$(grep "^MYSQL_ROOT_PASSWORD=" .env 2>/dev/null | cut -d'=' -f2- || true)
-CURR_DB_PW=$(grep "^DB_PASSWORD=" .env 2>/dev/null | cut -d'=' -f2- || true)
-if [ -n "$CURR_ROOT_PW" ] && [ "$CURR_ROOT_PW" != "root_password" ] && { [ -z "$CURR_DB_PW" ] || [ "$CURR_DB_PW" = "root_password" ]; }; then
+CURR_ROOT_PW=$(grep "^MYSQL_ROOT_PASSWORD=" .env 2>/dev/null | cut -d'=' -f2- | tr -d " '\"" || true)
+CURR_DB_PW=$(grep "^DB_PASSWORD=" .env 2>/dev/null | cut -d'=' -f2- | tr -d " '\"" || true)
+if is_placeholder_secret "$CURR_ROOT_PW" && is_placeholder_secret "$CURR_DB_PW"; then
+    NEW_MYSQL_PW=$(gen_named_secret "mysql")
+    set_env "MYSQL_ROOT_PASSWORD" "$NEW_MYSQL_PW"
+    set_env "DB_PASSWORD" "$NEW_MYSQL_PW"
+    log "Generated dynamic MySQL password (mysql_YYYY_MM_DD_<8hex>)"
+    GENERATED_SECRETS=true
+elif ! is_placeholder_secret "$CURR_ROOT_PW" && is_placeholder_secret "$CURR_DB_PW"; then
     set_env "DB_PASSWORD" "$CURR_ROOT_PW"
     log "Synchronized DB_PASSWORD to match custom MYSQL_ROOT_PASSWORD"
-elif [ -n "$CURR_DB_PW" ] && [ "$CURR_DB_PW" != "root_password" ] && { [ -z "$CURR_ROOT_PW" ] || [ "$CURR_ROOT_PW" = "root_password" ]; }; then
+elif ! is_placeholder_secret "$CURR_DB_PW" && is_placeholder_secret "$CURR_ROOT_PW"; then
     set_env "MYSQL_ROOT_PASSWORD" "$CURR_DB_PW"
     log "Synchronized MYSQL_ROOT_PASSWORD to match custom DB_PASSWORD"
 fi
+
+CURR_MINIO_PW=$(grep "^MINIO_ROOT_PASSWORD=" .env 2>/dev/null | cut -d'=' -f2- | tr -d " '\"" || true)
+if is_placeholder_secret "$CURR_MINIO_PW"; then
+    set_env "MINIO_ROOT_PASSWORD" "$(gen_named_secret "minio")"
+    log "Generated dynamic MinIO password (minio_YYYY_MM_DD_<8hex>)"
+    GENERATED_SECRETS=true
+fi
+
+CURR_ADMIN_PW=$(grep "^SUPERADMIN_PASSWORD=" .env 2>/dev/null | cut -d'=' -f2- | tr -d " '\"" || true)
+if is_placeholder_secret "$CURR_ADMIN_PW"; then
+    set_env "SUPERADMIN_PASSWORD" "$(gen_named_secret "admin")"
+    log "Generated dynamic SuperAdmin password (admin_YYYY_MM_DD_<8hex>)"
+    GENERATED_SECRETS=true
+fi
+
+CURR_ML_SECRET=$(grep "^ML_INTERNAL_SECRET=" .env 2>/dev/null | cut -d'=' -f2- | tr -d " '\"" || true)
+if is_placeholder_secret "$CURR_ML_SECRET"; then
+    set_env "ML_INTERNAL_SECRET" "$(gen_named_secret "ml")"
+    log "Generated dynamic ML internal secret (ml_YYYY_MM_DD_<8hex>)"
+    GENERATED_SECRETS=true
+fi
+
+CURR_KEY=$(grep "^MPESA_CRYPT_KEY=" .env 2>/dev/null | cut -d'=' -f2- | tr -d " '\"" || true)
+if is_placeholder_secret "$CURR_KEY"; then
+    set_env "MPESA_CRYPT_KEY" "$(gen_aes16_hex)"
+    log "Generated unique 16-byte AES-128 MPESA_CRYPT_KEY"
+    GENERATED_SECRETS=true
+fi
+
+CURR_IV=$(grep "^MPESA_CRYPT_IV=" .env 2>/dev/null | cut -d'=' -f2- | tr -d " '\"" || true)
+if is_placeholder_secret "$CURR_IV"; then
+    set_env "MPESA_CRYPT_IV" "$(gen_aes16_hex)"
+    log "Generated unique 16-byte AES-128 MPESA_CRYPT_IV"
+    GENERATED_SECRETS=true
+fi
+
+chmod 600 .env 2>/dev/null || true
+if [ "$GENERATED_SECRETS" = true ]; then
+    warn "Dynamic credentials were written to .env (chmod 600). Copy MPESA_CRYPT_KEY and MPESA_CRYPT_IV from .env into Smart-Finance-Android/local.properties before building the Android app."
+fi
+
+# Resolve Ports & Bind Host (preserve user-customized .env values)
+WEB_PORT=$(grep "^HTTP_PORT=" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "80")
+[ -z "$WEB_PORT" ] && WEB_PORT="80"
+ML_PORT=$(grep "^ML_MPESA_ANALYZER_API_PORT=" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "8002")
+[ -z "$ML_PORT" ] && ML_PORT="8002"
+MYSQL_PORT=$(grep "^MYSQL_HOST_PORT=" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "3306")
+[ -z "$MYSQL_PORT" ] && MYSQL_PORT="3306"
+DOZZLE_PORT=$(grep "^DOZZLE_PORT=" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "8888")
+[ -z "$DOZZLE_PORT" ] && DOZZLE_PORT="8888"
+MINIO_CONSOLE_PORT=$(grep "^MINIO_CONSOLE_PORT=" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "9001")
+[ -z "$MINIO_CONSOLE_PORT" ] && MINIO_CONSOLE_PORT="9001"
+HOST_BIND=$(grep "^HOST_BIND_IP=" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || echo "127.0.0.1")
+[ -z "$HOST_BIND" ] && HOST_BIND="127.0.0.1"
+CURR_CI_ENV=$(grep "^CI_ENVIRONMENT=" .env 2>/dev/null | cut -d'=' -f2 | tr -d ' ' || true)
+[ -z "$CURR_CI_ENV" ] && CURR_CI_ENV="production"
 
 # Format baseURL cleanly — prefer https://smartfinance.local/ for local SSL gateway
 CURR_BASE_URL=$(grep "^app.baseURL" .env 2>/dev/null | cut -d'=' -f2 | tr -d " '\"" || true)

@@ -75,3 +75,16 @@ sequenceDiagram
 - **CPU Pinning (`--mlock`)**: Locks model weight buffers in physical RAM, preventing paging to swap files.
 - **CPU Offloading (`--n-gpu-layers 0`)**: Pure CPU inference enabled by default using OpenMP thread allocation (`libgomp1`), guaranteeing compatibility on standard VPS and local CPU servers.
 - **Large Context (`--ctx-size 16384`)**: Provides token capacity for multi-turn conversational financial queries and batch transaction classification.
+
+---
+
+## 5. Target Capacity & Docker Scaling Strategy
+
+Smart Finance Platform is intentionally sized for **1–20 users** (e.g., personal, family members, or a small household/group) on a single 4–8 GB RAM host, while its decoupled 8-container architecture supports clean vertical and horizontal scaling via Docker:
+
+| Tier | User Count | Deployment Topology | Key Docker & Config Changes |
+|---|---|---|---|
+| **Tier 1: Household (Default)** | 1–20 users | Single host, default `docker-compose.yml` (4–8 GB RAM, 2–4 vCPU) | Default `qwen2.5-1.5b-instruct-q4_k_m.gguf` on CPU, Redis 128 MB, local ChromaDB in `/models/chroma_db`. |
+| **Tier 2: Vertical Scale** | 20–100 users | Larger single host or GPU instance (16–32 GB RAM, 8+ vCPU or GPU) | Raise container CPU/RAM limits (`deploy.resources.limits`), enable GPU offloading (`N_GPU_LAYERS=35`) or switch to `LLM_ENGINE=external` (`EXTERNAL_BATCH_SIZE=100`), raise Redis `--maxmemory 512mb`, tune MySQL `innodb_buffer_pool_size`, increase Huey worker threads. |
+| **Tier 3: Horizontal Scale** | 100+ users | Multi-container / cluster (Docker Swarm or Kubernetes) | Run multiple stateless `web` and `ml`/Huey worker replicas behind Caddy load balancing (`reverse_proxy web-1:80 web-2:80`), switch ChromaDB from local file mode to **ChromaDB client/server mode**, and externalize stateful tiers to managed MySQL (with read replicas), Redis Cluster, and distributed MinIO or AWS S3. |
+
