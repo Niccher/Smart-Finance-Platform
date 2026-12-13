@@ -35,8 +35,12 @@ ENV GGML_BACKEND_PATH=/usr/local/bin
 
 # ── Entrypoint ────────────────────────────────────────────────────────────────
 COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+RUN chmod +x /entrypoint.sh \
+    && useradd --create-home --uid 1000 appuser \
+    && mkdir -p /models \
+    && chown -R appuser:appuser /app /models
 
+USER appuser
 EXPOSE 8080 9050
 
 # --reload kept intentionally for instant code updates during development
